@@ -488,6 +488,13 @@ GitHub Pages. Friends import `https://mima.chat/under/index.xml` in REAPER
   download-link fallback. Both layouts expose a REC button; the save button
   fires from a fresh user tap so mobile browsers allow the share/download.
 
+  **Home screen**: the page is an installable web app — `manifest.webmanifest`,
+  `icons/` (PNGs rendered from `icon.svg`), and `sw.js`, which precaches
+  everything so it opens offline. `gnome-install.js` registers the worker and
+  drives the pocket footer's "add to home screen" link. On every web release
+  bump `APP_V` in `gnome.js` **and** the `?v=` tags in `index.html` together;
+  a new script or bundled sample also has to be added to `FILES` in `sw.js`.
+
 ## Releasing an update
 
 1. Edit `supergnome/sequencer_supergnome.jsfx` (or add/replace sample wavs).

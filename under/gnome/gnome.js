@@ -7,9 +7,10 @@
 
 'use strict';
 
-// bump on every release: cache-busts the worklet module so a stale cached
+// bump on every release, along with the ?v= tags in index.html (the offline
+// worker precaches by this number, so they must match): cache-busts the worklet module so a stale cached
 // DSP can never run against fresh UI code
-const APP_V = '34';
+const APP_V = '35';
 
 
 const LANES_CAP = 8, MAX_STEPS = 32, EUC_N = 21, NROWS = 12, NSCALES = 15,
@@ -1348,13 +1349,21 @@ function recallPreset(id) {
   if (!p) { setStatus(`preset ${id} is empty — ALT-tap (canvas) or Save (pocket) stores the groove`); return; }
   recallPresetState(p, `preset ${id}`);
 }
-function downloadPreset(id) {
+async function downloadPreset(id) {
   const s = id === 'now' ? serializeState() : presets[id];
   if (!s) { setStatus(`preset ${id} is empty — nothing to download`); return; }
+  const name = id === 'now' ? 'supergnome-groove.json' : `supergnome-preset-${id}.json`;
   const blob = new Blob([JSON.stringify(s)], { type: 'application/json' });
+  // on a phone the share sheet ("Save to Files") beats a download link, which
+  // a home-screen app has no download manager to catch
+  const file = new File([blob], name, { type: blob.type });
+  if (usePocket && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; /* else fall through */ }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = id === 'now' ? 'supergnome-groove.json' : `supergnome-preset-${id}.json`;
+  a.download = name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
@@ -4207,6 +4216,7 @@ window.gnome = {
   get wheel() { return { b: gsndB, m: gsndM, c: gsndC, cn: gsndCn }; },
 
   // state + engine plumbing shared by both layouts
+  version: APP_V,
   usePocket,
   setLayout(mode) {
     try { localStorage.setItem('gnome_layout', mode); } catch (e) { }

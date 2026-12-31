@@ -10,7 +10,7 @@
 // bump on every release, along with the ?v= tags in index.html (the offline
 // worker precaches by this number, so they must match): cache-busts the worklet module so a stale cached
 // DSP can never run against fresh UI code
-const APP_V = '35';
+const APP_V = '36';
 
 
 const LANES_CAP = 8, MAX_STEPS = 32, EUC_N = 21, NROWS = 12, NSCALES = 15,
@@ -1681,7 +1681,10 @@ function iosSessionUnlock() {
 async function initAudio() {
   if (audioReady || audioStarting) return;
   audioStarting = true;
-  actx = new (window.AudioContext || window.webkitAudioContext)();
+  // Phones get a deeper output buffer: a sequencer does not need instrument
+  // latency, and the slack is what rides out a busy or throttled CPU.
+  actx = new (window.AudioContext || window.webkitAudioContext)(
+    { latencyHint: usePocket ? 'playback' : 'balanced' });
   // iOS Safari: the context is born suspended and only unlocks if we resume
   // (and make a sound) synchronously inside this unlocking gesture — before
   // any await hands control back to the event loop.
@@ -1702,7 +1705,10 @@ async function initAudio() {
   node.port.onmessage = (e) => {
     const d = e.data;
     if (d.type === 'tick') {
-      dispBeat = d.beat;
+      // the engine runs ahead of the speaker by the output latency; draw what
+      // is being heard, not what is being rendered
+      dispBeat = Math.max(0, d.beat - (d.playing
+        ? (actx.outputLatency || actx.baseLatency || 0) * bpm / 60 : 0));
       gsndB = d.gsndB; gsndM = d.gsndM; gsndC = d.gsndC; gsndCn = d.gsndCn;
       if (d.azv) azv = d.azv;
       if (d.ener) enerArr = d.ener;

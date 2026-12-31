@@ -495,6 +495,14 @@ GitHub Pages. Friends import `https://mima.chat/under/index.xml` in REAPER
   bump `APP_V` in `gnome.js` **and** the `?v=` tags in `index.html` together;
   a new script or bundled sample also has to be added to `FILES` in `sw.js`.
 
+  **Crackle**: `gnome-worklet.js` has to stay inside its time budget on a phone.
+  `warmUp()` rehearses every branch of `render()` when the engine loads, because
+  the browser drops the compiled code (and runs several times slower for a
+  while) the first time it meets a new one mid-song. When you add an engine, fx
+  or mode, switch it on in some of the `warmUp()` setups too. Retriggered voices
+  carry their cut-off level as a fading offset (`vTail`/`svTail`), and faders,
+  mutes and panning are slewed, so neither clicks.
+
 ## Releasing an update
 
 1. Edit `supergnome/sequencer_supergnome.jsfx` (or add/replace sample wavs).

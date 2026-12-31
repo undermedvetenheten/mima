@@ -247,9 +247,126 @@ function modRange(off) {
 
 const FEL_MULT = [1, 2 / 3, 1.5];
 
+// warm-up length: enough blocks per setup to reach a few steps, enough setups
+// for the feature toggles (which cycle at different periods) to mix
+const WARM_SETUPS = 60, WARM_BLOCKS = 14, WARM_FRAMES = 32, WARM_MS = 400, NPROGS_W = 14;
+
+// retrigger declick time: the leftover of a cut-off voice fades over ~2ms
+const TAIL_SEC = 0.002;
+
 class SuperGnomeProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
+    this.warming = false;
+    this.init();
+    this.warmUp();
+    this.init();   // forget everything the rehearsal did
+    this.port.onmessage = (e) => this.onMessage(e.data);
+  }
+
+  post(d, xfer) { if (!this.warming) this.port.postMessage(d, xfer); }
+
+  // Rehearse every branch of render() before the first real block. The browser
+  // compiles render() for the paths it has seen; meeting a new one mid-song
+  // (first fill, first mute, fx switched on) throws that code away and runs
+  // several times slower for up to a second, which a phone hears as crackle.
+  warmUp() {
+    this.warming = true;
+    const out = [[new Float32Array(WARM_FRAMES), new Float32Array(WARM_FRAMES)]];
+    const mono = [[new Float32Array(WARM_FRAMES)]];
+    const sp = [BASS_P, MEL_P, CHD_P];
+    const smp = new Float32Array(2000).fill(0.1);
+    try {
+      for (let v = 0; v < WARM_SETUPS; v++) {
+        const m = this.m, odd = v & 1, on = v % 3 !== 0;
+        m.fill(0);
+        this.numLanes = 4; this.haveState = true;
+        for (let l = 0; l < LANES_CAP; l++) {
+          m[STEPS_A + l] = 16; m[SPAN_A + l] = 4; m[LMODE_A + l] = odd; m[VEL_A + l] = 100;
+          m[GATE_A + l] = v % 4 ? 20 : 0.5; m[LPF_A + l] = l & 1 ? 100 : 50; m[FENV_A + l] = 20;
+          m[LRATE_A + l] = 1; m[LSHAPE_A + l] = v % 7; m[VHM_A + l] = 30; m[DFILL_A + l] = 5;
+          m[SWG_A + l] = 10; m[DVOL_A + l] = 90; m[DFRC_A + l] = odd * 50; m[DCRP_A + l] = odd * 10;
+          m[DSUB_A + l] = m[DNSE_A + l] = m[DCLK_A + l] = m[DSWP_A + l] = 50;
+          m[PLSND_A + l] = m[MBR_LSND_A + l] = 50;
+          for (let i = 0; i < 16; i++) m[PAT + l * MAX_STEPS + i] = 1 + ((i + v) % 3);
+          this.onMessage({ type: 'sample', lane: l, synth: l === 1, data: l === 3 ? null : smp,
+            nch: 1 + (l >> 1), sr: 44100, len: l > 1 ? 150 : 1000 });
+        }
+        for (let i = 0; i < 24; i++) m[DSND_A + i] = 50;
+        for (let i = 0; i < 12; i++) m[SND_MTX + i] = 50;
+        for (let si = 0; si < NSYN; si++) {
+          const o = sp[si];
+          m[o] = 48; m[o + 2] = 16; m[o + 3] = 4; m[o + 6] = 100; m[o + 7] = 50; m[o + 8] = v % 4 ? 0.5 : 3;
+          m[o + 9] = v % 3 ? 200 : 5; m[o + 12] = v % 4 ? 60 : 100; m[o + 13] = v % 9 ? 40 : 100; m[o + 14] = v % 2 ? 60 : -90;
+          m[o + 15] = odd; m[o + 16] = 1; m[o + 17] = 10; m[o + 18] = v % 7; m[o + 19] = odd * 90;
+          m[o + 20] = v % 3; m[o + 21] = odd * 30; m[o + 22] = v % NPROGS_W; m[o + 24] = odd;
+          m[ENG_A + si] = (v + si) % 7; m[SFILL_A + si] = 5; m[GLC_A + si] = odd * 50;
+          m[SPL_EN_A + si] = v % 2 ? 100 : 5; m[SPL_MODE_A + si] = odd; m[PNO_A + si] = 50;
+          m[BELL_STK_A + si] = 50; m[DRONE_OPEN_A + si] = 50;
+          m[XSRC_A + si] = (v + si) % 5; m[XAMT_A + si] = 50; m[XMODE_A + si] = v % 3;
+          m[SPIN_P + si] = odd;
+          for (let i = 0; i < 16; i++) {
+            m[this.ronOff(si) + i] = 1 + (i & 1); m[this.rdgOff(si) + i] = i % 7;
+          }
+          this.onMessage({ type: 'ssmp', si, data: v % 5 ? smp : null, sr: 44100, len: 2000 });
+        }
+        for (let i = 0; i < 4; i++) {
+          m[PAN_FRC_A + i] = odd * 50; m[PSND_A + i] = m[MBR_SND_A + i] = 50;
+        }
+        m[MLFO_A] = m[MLFO_A + 3] = 1; m[MLFO_A + 1] = m[MLFO_A + 4] = 50;
+        m[MOD_TGT_A] = XY_DRV; m[MOD_MSK_A] = 3; m[MOD_TGT_A + 1] = XAMT_A; m[MOD_MSK_A + 1] = 1;
+        m[MOD_TGT_A + 2] = BASS_P + 12; m[MOD_MSK_A + 2] = odd * 2;
+        m[LOCK_A + (v % 3)] = 1; m[GKEY_NOTE] = 48; m[HML_A + (v % 3)] = v % 3;
+        m[SOLO_LANE] = v % 5 === 4 ? 1 : 0; m[SOLO_SYN] = v % 10 === 9 ? 1 : 0; m[MUTE_SYN] = v % 5 === 3 ? 1 : 0; m[MUTE_A + 2] = m[MUTE_SYN];
+        m[SND_PRE] = odd; m[PHI_TUNE] = m[GLD_TIME] = v % 6 === 5 ? 1 : 0;
+        m[WHL_SPIN] = v % 4; m[BPM_WOB] = odd * 30; m[BPM_WRT] = 4; m[BPM_WSH] = v % 7;
+        m[FRC_ON] = v % 8 ? 1 : 0; m[FRC_RULE] = v % 3; m[FRC_AMT] = 100; m[FRC_BEND] = 30;
+        m[XY_DRV] = odd * 60; m[XY_SKW] = odd * 10;
+        m[FX_ON] = m[PRES_ON] = m[MBR_ON] = on ? 1 : 0;
+        m[DLY_ON] = v % 7 !== 1 ? 1 : 0; m[AVO_ON] = v % 7 !== 2 ? 1 : 0;
+        m[CLD_ON] = v % 5 !== 1 ? 1 : 0;
+        if (v % 14 === 1) m[AVO_ON] = 0;
+        m[DLY_TIME] = 0.1; m[DLY_FB] = m[DLY_TONE] = m[DLY_WOW] = m[FX_FEED] = 40;
+        m[DLY_PITCH] = v % 4 === 1 ? 5 : 0; m[DLY_REV] = v % 8 === 1 ? 1 : 0; m[DLY_GLD] = v % 4 ? v % 3 : 0;
+        m[AVO_AMT] = 60; m[AVO_RATE] = 0.05; m[AVO_CRUSH] = odd * 40; m[AVO_MIX] = 50;
+        m[CLD_MIX] = m[CLD_DENS] = m[CLD_SPREAD] = m[CLD_REVERB] = 50; m[CLD_REVG] = odd;
+        m[PRES_MIX] = m[PRES_DEC] = m[PRES_TONE] = 50;
+        m[MBR_FREQ] = 200; m[MBR_SPRD] = m[MBR_Q] = m[MBR_MIX] = m[MBR_DRV] = 50; m[MBR_MODE] = v % 4;
+                this.onMessage({ type: 'state', mem: m, numLanes: 4 });
+        this.onMessage({ type: 'gains', drum: 0.8, bass: 0.8, mel: 0.8, chd: 0.8, master: 0.8 });
+        this.onMessage({ type: 'transport', playing: true, bpm: 240 });
+        this.onMessage({ type: 'record', on: v % 3 === 1, stems: odd });
+        if (v % 8 === 0) this.onMessage({ type: 'fillNow', level: 2 });
+        for (let b = 0; b < WARM_BLOCKS; b++) {
+          // hop along the pattern so a step or a fill lands mid-block each time
+          this.gBeat = (v * WARM_BLOCKS + b) * (odd ? 0.25 : 0.0625) - 0.001;
+          this.wobPh = b & 1 ? 0.99999 : 0.5; this.dSubPh.fill(0.9999);
+          this.blBeat.fill(0.99999); this.drVib.fill(0.99999);
+          this.glShim.fill(6.2831); this.glShimC.fill(6.2831); this.dlyWow = 6.2831;
+          this.render(b === 5 ? mono : out);
+        }
+        for (let b = 0; b < 4; b++) {                   // no hop: voices run out
+          for (let si = 0; si < NSYN; si++) {
+            if (b === 1) { this.svStage[si] = 3; this.svHold[si] = 0; this.svEnv[si] = 0.5; }
+            if (b === 2) { this.svStage[si] = 2; this.svEnv[si] = 0.0001001; }
+          }
+          if (b === 2) { this.dEnv.fill(0.0007); this.dNzE.fill(b & v ? 0.0007 : 0.01); }
+          this.render(out);
+        }
+        this.onMessage({ type: 'transport', playing: false, bpm: 240 });
+        this.render(out);
+        this.onMessage({ type: 'record', on: false });
+      }
+      // then run it in, so the compiler has finished before the first note
+      this.onMessage({ type: 'transport', playing: true, bpm: 120 });
+      const t0 = Date.now();
+      for (let b = 0; b < 800 && Date.now() - t0 < WARM_MS; b++) this.render(out);
+    } catch (e) { /* a rehearsal must never stop the show */ }
+    this.warming = false;
+  }
+
+  init() {
+    this.errSent = false;
     this.m = new Float64Array(MEM);
     this.numLanes = 3;
     this.haveState = false;
@@ -293,6 +410,7 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
     this.azVel = F(this.NENT); this.azOff = F(this.NENT);
     this.pEner = F(this.NENT); this.pEnerPrev = F(this.NENT);
     this.panGL = F(this.NENT); this.panGR = F(this.NENT);
+    this.panSL = F(this.NENT); this.panSR = F(this.NENT);   // slewed gains
     this.panK = F(this.NENT); this.panBack = F(this.NENT);
     this.azE = F(this.NENT);               // effective azimuths (for the dome)
     this.scopeBuf = new Float32Array(512); // bass waveform tap for the XY scope
@@ -310,6 +428,15 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
     this.fltLo2 = F(LANES_CAP); this.fltBp2 = F(LANES_CAP);
     this.fltF = F(LANES_CAP); this.fenv = F(LANES_CAP);
     this.shc = F(16); this.shv = F(16); this.shn = F(16);
+
+    // declick: last raw output per voice, and the decaying offset that hides
+    // the step when a retrigger cuts a sounding voice short
+    this.vLast = F(LANES_CAP); this.vLast2 = F(LANES_CAP);
+    this.vTail = F(LANES_CAP); this.vTail2 = F(LANES_CAP);
+    this.svLast = F(NSYN); this.svTail = F(NSYN); this.svTrig = F(NSYN);
+    // smoothed part gains (faders, mutes, solos) so a change never steps
+    this.gLane = F(LANES_CAP); this.gSyn = F(NSYN); this.gPre = F(NSYN); this.xSelf = F(NSYN);
+    this.drAmp = F(NSYN * 11); this.drCnt = new Int32Array(NSYN);
 
     this.svDel = F(NSYN); this.svNfreq = F(NSYN); this.svNgain = F(NSYN);
     this.svFreq = F(NSYN); this.svGain = F(NSYN); this.svStage = F(NSYN);
@@ -408,8 +535,9 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
     this.recPos = 0;
 
     this.tickN = 0;
-
-    this.port.onmessage = (e) => this.onMessage(e.data);
+    this.decaying = [this.pLp, this.fltLo, this.fltBp, this.fltLo2, this.fltBp2,
+      this.svLo, this.svBp, this.vTail, this.vTail2, this.svTail, this.xEnv,
+      this.mbLo, this.mbBp, this.mbEnv, this.prLo];
   }
 
   onMessage(d) {
@@ -437,7 +565,7 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
       this.gPart = [d.drum, d.bass, d.mel, d.chd];
       this.gMaster = d.master;
     } else if (d.type === 'ping') {
-      this.port.postMessage({
+      this.post({
         type: 'pong', haveState: this.haveState, playing: this.playing,
         bpm: this.bpm, gBeat: this.gBeat, numLanes: this.numLanes,
         samples: this.samples.map(s => s ? s.len : null),
@@ -477,10 +605,10 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
         st = this.stemBuf.map(b2 => b2.slice(0, this.recPos));
         for (const b2 of st) xfer.push(b2.buffer);
       }
-      this.port.postMessage({ type: 'rec', l, r, st }, xfer);
+      this.post({ type: 'rec', l, r, st }, xfer);
       this.recPos = 0;
     }
-    if (done) this.port.postMessage({ type: 'recdone', sr: sampleRate, stems: this.recStems });
+    if (done) this.post({ type: 'recdone', sr: sampleRate, stems: this.recStems });
   }
 
   sget(si, k) {
@@ -518,7 +646,7 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
   fireDrum(l, ofs, vel, gateSamp) {
     const m = this.m, s = this.samples[l];
     if (!s) return;
-    this.vDel[l] = ofs; this.vPos[l] = 0;
+    this.vDel[l] = ofs; this.vPos[l] = 0;   // vOn 1 = pending onset, 2 = sounding
     if (!s.synth && s.len) this.vPos[l] = Math.floor(m[DCRP_A + l] / 100 * s.len * 0.95);
     this.vOn[l] = 1; this.vGain[l] = vel / 127; this.fenv[l] = 1;
     this.vGateLen[l] = gateSamp || 0; this.vAge[l] = 0;
@@ -795,11 +923,23 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
     const hSel = this.drHsel[si];
     const body = 0.04 + wav / 100 * 0.42;
     const roll = wav < 50 ? 2.4 - wav / 50 * 0.7 : 1.7 - (wav - 50) / 50 * 0.7;
-    let s = Math.sin(TAU * ph);                       // the root drone
+    // harmonic levels move slowly: refresh them every 16 calls, not every
+    // sample, and walk the harmonics with the sine recurrence
+    // sin(hx) = 2cos(x)sin((h-1)x) - sin((h-2)x) instead of ten sines
+    const A = this.drAmp, b = si * 11;
+    if (--this.drCnt[si] <= 0) {
+      this.drCnt[si] = 16;
+      for (let h = 2; h <= 10; h++) {
+        const d = h - hSel;
+        A[b + h] = body / Math.pow(h, roll) + 1.9 * Math.exp(-d * d / 0.7) * 0.32;
+      }
+    }
+    const x = TAU * ph, c2 = 2 * Math.cos(x);
+    let s1 = Math.sin(x), s0 = 0, s = s1;             // the root drone
     for (let h = 2; h <= 10; h++) {
-      const d = h - hSel;
-      const a = body / Math.pow(h, roll) + 1.9 * Math.exp(-d * d / 0.7) * 0.32;
-      if (a > 0.004) s += a * Math.sin(TAU * ph * h);
+      const sh = c2 * s1 - s0;
+      s += A[b + h] * sh;
+      s0 = s1; s1 = sh;
     }
     return s * 0.42;
   }
@@ -865,7 +1005,7 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
     catch (e) {
       if (!this.errSent) {
         this.errSent = true;
-        this.port.postMessage({ type: 'err', msg: String((e && e.stack) || e) });
+        this.post({ type: 'err', msg: String((e && e.stack) || e) });
       }
       return true;
     }
@@ -948,6 +1088,9 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
       this.ch4Ph[i] = sane(this.ch4Ph[i]); this.ch4Ph[i] -= Math.floor(this.ch4Ph[i]);
       this.vlCents[i] = sane(this.vlCents[i]);
     }
+    // decaying state heads for subnormal numbers, which some CPUs crawl on
+    for (const st of this.decaying) for (let i = 0; i < st.length; i++)
+      if (st[i] < 1e-15 && st[i] > -1e-15) st[i] = 0;
     this.dlyLoL = sane(this.dlyLoL); this.dlyLoR = sane(this.dlyLoR);
 
     // ---- per-lane coefficients ----
@@ -1386,6 +1529,9 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
     const xAmtI = [m[XAMT_A] / 100, m[XAMT_A + 1] / 100, m[XAMT_A + 2] / 100];
     const xModeI = [m[XMODE_A] | 0, m[XMODE_A + 1] | 0, m[XMODE_A + 2] | 0];
 
+    const gSlew = 1 - Math.exp(-1 / (0.004 * srate));     // ~4ms gain slew
+    const tailMul = Math.exp(-1 / (TAIL_SEC * srate));
+
     for (let f = 0; f < nframes; f++) {
       let spl0 = 0, spl1 = 0, dIn = 0, aIn = 0, cIn = 0, pIn = 0, mbIn = 0;
       const pm = this.emTmp;
@@ -1393,16 +1539,25 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
 
       // drum voices (samples, or the synthesized drum when a lane is SYN)
       for (let c = 0; c < this.numLanes; c++) {
-        if (this.vDel[c] > 0) { this.vDel[c] -= 1; continue; }
-        if (!this.vOn[c]) continue;
+        this.gLane[c] += (laneAud[c] * m[DVOL_A + c] / 100 - this.gLane[c]) * gSlew;
         const s = this.samples[c];
-        if (!s) { this.vOn[c] = 0; continue; }
-        let smix, smix2;
-        if (s.synth) {
+        if (this.vDel[c] > 0) this.vDel[c] -= 1;
+        else if (this.vOn[c] === 1) {
+          this.vOn[c] = 2;      // the hit starts here: cut the old one loose
+          this.vTail[c] += this.vLast[c]; this.vTail2[c] += this.vLast2[c];
+        }
+        let smix = 0, smix2 = 0;
+        if (this.vOn[c] === 1) {
+          // onset still pending inside this block: hold the old voice's level
+          smix = this.vLast[c]; smix2 = this.vLast2[c];
+        } else if (!this.vOn[c]) {
+          // idle: nothing to add, but the tail and the filter ring on below
+        } else if (!s) this.vOn[c] = 0;
+        else if (s.synth) {
           // synth drum: swept sine body + noise burst + click + 30Hz sub,
           // all gated by a fast decay (GATE) — then the shared lane filter
           const env = this.dEnv[c];
-          if (env < 0.0008 && this.dNzE[c] < 0.0008) { this.vOn[c] = 0; continue; }
+          if (env < 0.0008 && this.dNzE[c] < 0.0008) this.vOn[c] = 0;
           const f = this.dF0[c] * (1 + 4 * this.dSwpA[c] * env * env);
           this.dPh[c] += f / srate; if (this.dPh[c] >= 1) this.dPh[c] -= 1;
           this.dSubPh[c] += 30 / srate; if (this.dSubPh[c] >= 1) this.dSubPh[c] -= 1;
@@ -1418,17 +1573,23 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
           this.vPos[c] += 1;
         } else {
           const vp = this.vPos[c];
-          if (vp >= s.len) { this.vOn[c] = 0; continue; }
+          const ended = vp >= s.len;
+          if (ended) {
+            this.vOn[c] = 0;
+            this.vTail[c] += this.vLast[c]; this.vTail2[c] += this.vLast2[c];
+          }
           const vrate = s.sr / srate * this.vRt[c];
-          const ip = Math.floor(vp), frac = vp - ip;
+          // past the end there is nothing to read: gain 0 at a safe index
+          const ip = ended ? 0 : Math.floor(vp), frac = ended ? 0 : vp - ip;
+          const vg = ended ? 0 : this.vGain[c];
           const d = s.data, nch = s.nch;
           const sa = d[ip * nch];
           const sb = ip + 1 < s.len ? d[(ip + 1) * nch] : 0;
-          smix = (sa + (sb - sa) * frac) * this.vGain[c];
+          smix = (sa + (sb - sa) * frac) * vg;
           if (nch >= 2) {
             const sa2 = d[ip * nch + 1];
             const sb2 = ip + 1 < s.len ? d[(ip + 1) * nch + 1] : 0;
-            smix2 = (sa2 + (sb2 - sa2) * frac) * this.vGain[c];
+            smix2 = (sa2 + (sb2 - sa2) * frac) * vg;
           } else smix2 = smix;
           this.vPos[c] = vp + vrate;
           // GATE truncates sample playback: past the gate, a quick 20ms fade
@@ -1436,12 +1597,15 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
             const over = ++this.vAge[c] - this.vGateLen[c];
             if (over > 0) {
               const fadeN = 0.02 * srate;
-              const g = 1 - over / fadeN;
-              if (g <= 0) { this.vOn[c] = 0; continue; }
+              const g = Math.max(0, 1 - over / fadeN);
+              if (g <= 0) this.vOn[c] = 0;
               smix *= g; smix2 *= g;
             }
           }
         }
+        this.vLast[c] = smix; this.vLast2[c] = smix2;
+        smix += this.vTail[c]; smix2 += this.vTail2[c];
+        this.vTail[c] *= tailMul; this.vTail2[c] *= tailMul;
         { // shared lane filter + output (both drum voice kinds)
           if (this.fltF[c] < 1.99) {
             const fl2 = this.fltF[c] * 0.5;
@@ -1461,7 +1625,7 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
             this.fltBp2[c] += fl2 * hp;
             smix2 = this.fltLo2[c];
           }
-          const la = laneAud[c] * m[DVOL_A + c] / 100;   // per-lane mixer knob
+          const la = this.gLane[c];   // per-lane mixer knob
           pm[c] += (smix + smix2) * 0.5 * gD * la;   // each lane = own marble
           const dc = (smix + smix2) * 0.5 * (sndPre ? PRE_G : gD) * la;
           // per-lane fx sends (the old all-drums row fans out on migration)
@@ -1501,9 +1665,12 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
             }
             this.svGain[si2] = this.svNgain[si2];
             this.svStage[si2] = 1;
+            this.svTrig[si2] = 1;
           }
         }
         if (this.svHold[si2] > 0) this.svHold[si2] -= 1;
+        this.gSyn[si2] += (gS[si2] * synAud[si2] - this.gSyn[si2]) * gSlew;
+        this.gPre[si2] += (PRE_G * synAud[si2] - this.gPre[si2]) * gSlew;
         if (!this.svStage[si2]) continue;
 
         if (this.svStage[si2] === 1) {
@@ -1595,6 +1762,16 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
             * this.svEnv[2] * this.svGain[2];
         }
 
+        if (this.svTrig[si2]) {
+          // a retrigger restarts strings, bells and samples mid-swing: carry
+          // the difference as an offset and fade it, so the join is seamless
+          this.svTrig[si2] = 0;
+          this.svTail[si2] = this.svLast[si2] - so;
+        }
+        so += this.svTail[si2];
+        this.svTail[si2] *= tailMul;
+        this.svLast[si2] = so;
+
         if (this.svFon[si2]) {
           let sct = this.svCt[si2] + this.svEa[si2] * this.svEnv[si2];
           if (sct < 0) sct = 0;
@@ -1614,17 +1791,26 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
         // cross-routing: another instrument rings, ducks or drives this one
         const xs = xSrcI[si2];
         if (xs) {
-          const amt = xAmtI[si2], sv = this.xSrc[xs], se = this.xEnv[xs];
+          const amt = xAmtI[si2], se = this.xEnv[xs];
+          let sv = this.xSrc[xs];
+          if (xs === si2 + 2) {
+            // a part modulating ITSELF is a one-sample feedback loop, and the
+            // XY drive gives it enough gain to oscillate at half the sample
+            // rate: a constant harsh crackle. Rolling the tap off above ~1kHz
+            // keeps the loop stable and the growl intact.
+            this.xSelf[si2] = sane(this.xSelf[si2] + 0.12 * (sv - this.xSelf[si2]));
+            sv = this.xSelf[si2];
+          }
           // RING: amplitude-modulate, but around an offset so a source that
           // happens to be silent dims the part instead of erasing it
           if (xModeI[si2] === 0) so *= 1 - amt + amt * Math.max(0, 0.55 + sv * 4);
           else if (xModeI[si2] === 1) so *= Math.max(0, 1 - amt * Math.min(1.2, se * 7));
           else so = Math.tanh(so * (1 + amt * 12 * Math.min(1, se * 5)));
         }
-        const ps = so * gS[si2] * synAud[si2];
+        const ps = so * this.gSyn[si2];
         pm[8 + si2] += ps;
         const pt = si2 + 1;
-        const px = so * (sndPre ? PRE_G : gS[si2]) * synAud[si2];
+        const px = so * (sndPre ? this.gPre[si2] : this.gSyn[si2]);
         dIn += px * mtx[pt][0]; aIn += px * mtx[pt][1]; cIn += px * mtx[pt][2];
         pIn += px * m[PSND_A + pt] / 100;         // this part -> piano strings
         mbIn += px * m[MBR_SND_A + pt] / 100;     // this part -> 4-band resonator
@@ -1649,7 +1835,9 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
         let s = pm[p];
         this.pLp[p] += this.panK[p] * (s - this.pLp[p]);
         s = s + (this.pLp[p] - s) * this.panBack[p];
-        const gl = s * this.panGL[p], gr = s * this.panGR[p];
+        this.panSL[p] += (this.panGL[p] - this.panSL[p]) * gSlew;
+        this.panSR[p] += (this.panGR[p] - this.panSR[p]) * gSlew;
+        const gl = s * this.panSL[p], gr = s * this.panSR[p];
         spl0 += gl; spl1 += gr;
         if (this.recStems) {
           if (p < 8) { stD0 += gl; stD1 += gr; }
@@ -1901,7 +2089,7 @@ class SuperGnomeProcessor extends AudioWorkletProcessor {
       this.tickN = 0;
       const sc = new Float32Array(256);
       for (let i = 0; i < 256; i++) sc[i] = this.scopeBuf[(this.scopeW + 256 + i) & 511];
-      this.port.postMessage({
+      this.post({
         type: 'tick', beat: this.gBeat, playing: this.playing,
         gsndB: this.gsndB, gsndM: this.gsndM,
         gsndC: Array.from(this.gsndC), gsndCn: this.gsndCn,

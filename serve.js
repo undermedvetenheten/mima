@@ -8,6 +8,7 @@ const MIME = {
     '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
     '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.png': 'image/png',
     '.ico': 'image/x-icon', '.json': 'application/json',
+    '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml',
 };
 
 const AUDIO_EXT = new Set(['.wav', '.mp3']);
@@ -81,7 +82,7 @@ writeManifest('mima/sounds/blips');
 writeManifest('mima/sounds/fades');
 
 function handler(req, res) {
-    const urlPath = req.url === '/' ? '/index.html' : req.url.split('?')[0];
+    const urlPath = req.url.split('?')[0].replace(/\/$/, '/index.html');
 
     // Live manifest: any request for a manifest.json under mima/sounds/ is
     // generated fresh from disk (so a page refresh picks up newly added files

@@ -2,14 +2,19 @@
 <html lang="en">
 <head>
 	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 	<title>SuperGnome — in the browser</title>
 	<meta name="description" content="MIDI Sequencer SuperGnome, ported to Web Audio. Euclidean drums, bass, melody and chords in your browser.">
 	<meta name="robots" content="noindex, nofollow">
 	<link rel="icon" type="image/x-icon" href="/favicon.ico">
-	<link rel="icon" type="image/png" sizes="512x512" href="/mima-icon.png">
-	<link rel="apple-touch-icon" href="/mima-icon.png">
-	<meta name="theme-color" content="#000000">
+	<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+	<link rel="apple-touch-icon" href="icons/icon-180.png">
+	<link rel="manifest" href="manifest.webmanifest">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-title" content="SuperGnome">
+	<meta name="apple-mobile-web-app-status-bar-style" content="black">
+	<meta name="theme-color" content="#111111">
 	<link href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400;0,700;1,900&display=swap" rel="stylesheet">
 	<style>
 		* { box-sizing: border-box; }
@@ -24,7 +29,7 @@
 		main {
 			max-width: 1300px;
 			margin: 0 auto;
-			padding: 24px 12px 64px;
+			padding: 24px calc(12px + env(safe-area-inset-right)) calc(64px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
 		}
 		h1 {
 			font-style: italic;
@@ -70,7 +75,7 @@
 		body.pocket h1 { font-size: 24px; }
 		.pk-head {
 			position: sticky; top: 0; z-index: 5;
-			background: #111; padding: 4px 0 6px;
+			background: #111; padding: calc(4px + env(safe-area-inset-top)) 0 6px;
 		}
 		.pk-topbar {
 			display: flex; flex-direction: column; gap: 6px;
@@ -256,13 +261,16 @@
 
 		<footer>
 			<p><a href="#" id="layoutToggle"></a></p>
+			<p><a href="#" id="installLink" hidden>📲 add to home screen</a></p>
+			<p id="installHow" hidden></p>
 			<p>everything is phase-locked to beat 0. — <a href="../">back down to under</a> · <a href="https://mima.chat/">up to mima</a></p>
 		</footer>
 	</main>
-	<script src="gnome.js?v=34"></script>
-	<script src="gnome-score.js?v=34"></script>
-	<script src="gnome-ui.js?v=34"></script>
-	<script src="gnome-mobile.js?v=34"></script>
+	<script src="gnome.js?v=35"></script>
+	<script src="gnome-score.js?v=35"></script>
+	<script src="gnome-ui.js?v=35"></script>
+	<script src="gnome-mobile.js?v=35"></script>
+	<script src="gnome-install.js?v=35"></script>
 	<script>
 		const lt = document.getElementById('layoutToggle');
 		lt.textContent = window.gnome.usePocket

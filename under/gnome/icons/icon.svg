@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- full-bleed and inside the maskable safe circle, so one drawing serves every platform -->
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="62%" r="70%">
+      <stop offset="0" stop-color="#17303a"/><stop offset="1" stop-color="#0b0d10"/>
+    </radialGradient>
+    <linearGradient id="hat" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff7a8c"/><stop offset="1" stop-color="#c22c48"/>
+    </linearGradient>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="13"/></filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <path d="M132 268 C170 214 204 142 246 90 Q262 72 280 90 C316 142 346 214 380 268 Q256 226 132 268Z" fill="url(#hat)"/>
+  <path d="M116 274 Q256 214 396 274 Q408 304 380 302 Q256 256 132 302 Q104 304 116 274Z" fill="#8fe3ee"/>
+  <g fill="#9adfff" filter="url(#glow)"><ellipse cx="202" cy="334" rx="25" ry="33"/><ellipse cx="310" cy="334" rx="25" ry="33"/></g>
+  <g fill="#fff"><ellipse cx="202" cy="334" rx="18" ry="26"/><ellipse cx="310" cy="334" rx="18" ry="26"/></g>
+  <g><rect x="163" y="392" width="38" height="38" rx="9" fill="#e6a63a"/><rect x="212" y="392" width="38" height="38" rx="9" fill="#2c3a44"/><rect x="261" y="392" width="38" height="38" rx="9" fill="#2c3a44"/><rect x="310" y="392" width="38" height="38" rx="9" fill="#e6a63a"/></g>
+</svg>
